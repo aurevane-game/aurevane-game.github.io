@@ -1,4 +1,4 @@
-name: Publish Aurevane S392 manually
+name: Publish Aurevane manually
 on:
   workflow_dispatch:
 permissions: {}
@@ -11,12 +11,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Fetch and verify the approved public build
+      - name: Assemble and verify the exact approved game
+        env:
+          APPROVED_PAYLOAD: ${{ secrets.AUREVANE_APPROVED_PAYLOAD }}
         run: |
           set -euo pipefail
-          mkdir -p public
-          curl --fail --silent --show-error --location --retry 3 https://garreauauguste-ui.github.io/Aurevane/ -o public/index.html
-          echo 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8  public/index.html' | sha256sum -c -
+          mkdir public
+          curl --fail --silent --show-error --location --retry 3 'https://aurevane-game.github.io/' -o original.html
+          python - <<'PY'
+          import base64, hashlib, json, os
+          from pathlib import Path
+          sha = lambda x: hashlib.sha256(x).hexdigest()
+          raw = Path('original.html').read_bytes()
+          expected = 'a9d9c5ef4c054cec36dcbce7fa5aac5069c18daa4f5cdd5a6a1f4419f7c0b429'
+          if sha(raw) != expected:
+              assert sha(raw) == 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8'
+              blob = os.environ.pop('APPROVED_PAYLOAD')
+              assert 0 < len(blob) <= 45000, 'approved delivery payload unavailable'
+              recipe = json.loads(base64.b64decode(blob, validate=True))
+              source = raw.decode('utf-8')
+              for before, after in recipe['edits']:
+                  assert source.count(before) == 1 and len(after) <= 12000
+                  source = source.replace(before, after, 1)
+              score = recipe['music']
+              assert len(score) <= 15000 and '</script' not in score.lower()
+              assert source.count('</body>') == 1
+              head, tail = source.rsplit('</body>', 1)
+              raw = (head + '<script>\n' + score + '\n</script>\n</body>' + tail).encode('utf-8')
+          assert sha(raw) == expected, 'deployed bytes must match the verified candidate'
+          Path('public/index.html').write_bytes(raw)
+          print('Exact approved client build verified')
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
@@ -38,11 +63,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify the public address without credentials
+      - name: Verify the public address anonymously
         run: |
           set -euo pipefail
-          for i in {1..10}; do
-            if curl --fail --silent --show-error --location https://aurevane-game.github.io/ -o index.html && echo 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8  index.html' | sha256sum -c -; then exit 0; fi
+          for i in {1..18}; do
+            if curl --fail --silent --show-error --location https://aurevane-game.github.io/ -o index.html && echo 'a9d9c5ef4c054cec36dcbce7fa5aac5069c18daa4f5cdd5a6a1f4419f7c0b429  index.html' | sha256sum -c -; then exit 0; fi
             sleep 8
           done
           exit 1
