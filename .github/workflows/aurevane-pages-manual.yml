@@ -1,0 +1,48 @@
+name: Publish Aurevane S392 manually
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: aurevane-pages-manual
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'aurevane-game/aurevane-game.github.io' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch and verify the approved public build
+        run: |
+          set -euo pipefail
+          mkdir -p public
+          curl --fail --silent --show-error --location --retry 3 https://garreauauguste-ui.github.io/Aurevane/ -o public/index.html
+          echo 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8  public/index.html' | sha256sum -c -
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+  deploy:
+    needs: prepare
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+  verify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the public address without credentials
+        run: |
+          set -euo pipefail
+          for i in {1..10}; do
+            if curl --fail --silent --show-error --location https://aurevane-game.github.io/ -o index.html && echo 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8  index.html' | sha256sum -c -; then exit 0; fi
+            sleep 8
+          done
+          exit 1
