@@ -10,37 +10,30 @@ jobs:
     if: github.repository == 'aurevane-game/aurevane-game.github.io' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
-      - name: Assemble and verify the exact approved game
+      - name: Fetch and verify the exact approved game
         env:
-          APPROVED_PAYLOAD: ${{ secrets.AUREVANE_APPROVED_PAYLOAD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          asset_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft == true and .name == "Temporary Pages transfer" and (.assets | length == 1)) | .assets[] | select(.name == "approved-public-client-only.zip" and .state == "uploaded" and .size == 59046995) | .id')"
+          [[ "$asset_id" =~ ^[0-9]+$ ]]
+          curl --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -o delivery.zip
+          unset GH_TOKEN
+          echo "a1b59f10135f2d31508fcc6f7a4845b7f045974d2be9edb1a34e6fd4bb835aef  delivery.zip" | sha256sum --status -c -
           mkdir public
-          curl --fail --silent --show-error --location --retry 3 'https://aurevane-game.github.io/' -o original.html
           python - <<'PY'
-          import base64, hashlib, json, os
+          import hashlib, zipfile
           from pathlib import Path
-          sha = lambda x: hashlib.sha256(x).hexdigest()
-          raw = Path('original.html').read_bytes()
-          expected = 'a9d9c5ef4c054cec36dcbce7fa5aac5069c18daa4f5cdd5a6a1f4419f7c0b429'
-          if sha(raw) != expected:
-              assert sha(raw) == 'c38b4f1f4c344e3455286e395a5ca1323eff3cc957d24e3a86b7e6ef24be7bf8'
-              blob = os.environ.pop('APPROVED_PAYLOAD')
-              assert 0 < len(blob) <= 45000, 'approved delivery payload unavailable'
-              recipe = json.loads(base64.b64decode(blob, validate=True))
-              source = raw.decode('utf-8')
-              for before, after in recipe['edits']:
-                  assert source.count(before) == 1 and len(after) <= 12000
-                  source = source.replace(before, after, 1)
-              score = recipe['music']
-              assert len(score) <= 15000 and '</script' not in score.lower()
-              assert source.count('</body>') == 1
-              head, tail = source.rsplit('</body>', 1)
-              raw = (head + '<script>\n' + score + '\n</script>\n</body>' + tail).encode('utf-8')
-          assert sha(raw) == expected, 'deployed bytes must match the verified candidate'
-          Path('public/index.html').write_bytes(raw)
-          print('Exact approved client build verified')
+          with zipfile.ZipFile("delivery.zip") as z:
+              assert z.namelist() == ["index.html"], "Unexpected delivery files"
+              f = z.infolist()[0]
+              assert f.file_size == 79525308, "Unexpected delivery size"
+              data = z.read(f)
+          assert hashlib.sha256(data).hexdigest() == "430ab6bc25185be1623fec9eaac1a3a7d874973ba8eea4f28f59315446c3cb8c", "Unexpected client build"
+          Path("public/index.html").write_bytes(data)
           PY
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -67,7 +60,7 @@ jobs:
         run: |
           set -euo pipefail
           for i in {1..18}; do
-            if curl --fail --silent --show-error --location https://aurevane-game.github.io/ -o index.html && echo 'a9d9c5ef4c054cec36dcbce7fa5aac5069c18daa4f5cdd5a6a1f4419f7c0b429  index.html' | sha256sum -c -; then exit 0; fi
+            if curl --fail --silent --show-error --location https://aurevane-game.github.io/ -o index.html && echo '430ab6bc25185be1623fec9eaac1a3a7d874973ba8eea4f28f59315446c3cb8c  index.html' | sha256sum -c -; then exit 0; fi
             sleep 8
           done
           exit 1
